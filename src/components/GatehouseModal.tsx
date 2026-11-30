@@ -8,9 +8,11 @@ import {
   ExternalLink,
   CheckCircle2,
   RefreshCw,
-  XCircle
+  XCircle,
+  Package
 } from 'lucide-react';
 import type { Appointment } from '../types';
+import type { IncomingOrder } from '../utils/incomingOrdersSync';
 import { toISODate, formatGatehouseDate, parseTimeToMinutes } from '../utils/dateUtils';
 import { usePortineriaShifts, getPortineriaUrlForDate } from '../utils/portineriaShifts';
 import { syncDateToPortineria, isEndOfDayPassed, type PortineriaAppointmentItem } from '../utils/portineriaSync';
@@ -19,6 +21,7 @@ interface Props {
   isOpen: boolean;
   onClose: () => void;
   appointments: Appointment[];
+  incomingOrders?: IncomingOrder[];
   onToggleGatehouse: (id: string, forGatehouse: boolean) => void;
   onQuickAddAccess: (item: Partial<Appointment>) => void;
   onDeleteAppointment?: (id: string) => void;
@@ -29,6 +32,7 @@ export const GatehouseModal: React.FC<Props> = ({
   isOpen,
   onClose,
   appointments,
+  incomingOrders = [],
   onToggleGatehouse,
   onQuickAddAccess,
   onDeleteAppointment,
@@ -50,6 +54,7 @@ export const GatehouseModal: React.FC<Props> = ({
   const [newOnlyGatehouse, setNewOnlyGatehouse] = useState(true);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncDone, setSyncDone] = useState(false);
+  const [excludedOrderIds, setExcludedOrderIds] = useState<Set<string>>(new Set());
 
   const handleManualSync = async () => {
     setIsSyncing(true);
@@ -101,6 +106,29 @@ export const GatehouseModal: React.FC<Props> = ({
       });
   }, [dayAppointments]);
 
+  // Pacchi / ordini in arrivo previsti per la data selezionata (non ancora consegnati)
+  const dayOrders = useMemo(() => {
+    return incomingOrders.filter((o) => {
+      if (o.status === 'CONSEGNATO') return false;
+      if (o.expectedDate === selectedDate) return true;
+      if (!o.expectedDate && selectedDate === todayIso && o.status === 'IN_CONSEGNA_OGGI') return true;
+      return false;
+    });
+  }, [incomingOrders, selectedDate, todayIso]);
+
+  const gatehouseOrders = useMemo(() => {
+    return dayOrders.filter((o) => !excludedOrderIds.has(o.id));
+  }, [dayOrders, excludedOrderIds]);
+
+  const toggleOrderInclusion = (orderId: string) => {
+    setExcludedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(orderId)) next.delete(orderId);
+      else next.add(orderId);
+      return next;
+    });
+  };
+
   // Turni e custodi in servizio nella data selezionata (in tempo reale da Supabase Cloud)
   const portineriaShifts = usePortineriaShifts(selectedDate);
 
@@ -124,7 +152,8 @@ export const GatehouseModal: React.FC<Props> = ({
 
   // Numero di righe vuote per riempire il foglio A4 (almeno 24 righe totali per simulare il modulo originale)
   const TOTAL_GRID_ROWS = 24;
-  const fillerRowCount = Math.max(0, TOTAL_GRID_ROWS - Math.max(gatehouseItems.length, 1));
+  const totalPrintedRows = gatehouseItems.length + gatehouseOrders.length;
+  const fillerRowCount = Math.max(0, TOTAL_GRID_ROWS - Math.max(totalPrintedRows, 1));
 
   if (!isOpen) return null;
 
@@ -496,6 +525,49 @@ export const GatehouseModal: React.FC<Props> = ({
             </div>
           )}
 
+          {/* Lista pacchi / ordini in arrivo previsti per questa data */}
+          {dayOrders.length > 0 && (
+            <div className="bg-amber-50/70 rounded-xl border border-amber-200 p-3">
+              <div className="text-[11px] font-bold text-amber-900 uppercase tracking-wider mb-2 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5">
+                  <Package size={13} className="text-amber-700" />
+                  Pacchi / Ordini in arrivo per questa data ({gatehouseOrders.length}/{dayOrders.length} inclusi nella stampa):
+                </span>
+                <span className="text-[10px] font-normal text-amber-700">Spunta per includere o escludere dal foglio</span>
+              </div>
+              <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                {dayOrders.map((ord) => {
+                  const isIncluded = !excludedOrderIds.has(ord.id);
+                  return (
+                    <label
+                      key={ord.id}
+                      className="flex items-center gap-2 text-xs bg-white px-2.5 py-1.5 rounded-lg border border-amber-100 hover:bg-amber-50/40 cursor-pointer"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={isIncluded}
+                        onChange={() => toggleOrderInclusion(ord.id)}
+                        className="w-3.5 h-3.5 rounded text-amber-600 focus:ring-amber-500 cursor-pointer shrink-0"
+                      />
+                      <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px] font-bold shrink-0 whitespace-nowrap">
+                        {ord.supplier}
+                      </span>
+                      <span className="text-slate-600 font-semibold shrink-0 whitespace-nowrap">
+                        {ord.company}
+                      </span>
+                      <span className="truncate font-medium text-slate-900">{ord.itemsSummary}</span>
+                      {ord.department && (
+                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-800 border border-blue-200 text-[10px] font-bold shrink-0 whitespace-nowrap ml-auto">
+                          {ord.department}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
         </div>
 
         {/* ANTEPRIMA DEL DOCUMENTO A4 PER LA PORTINERIA (STAMPABILE) */}
@@ -529,26 +601,62 @@ export const GatehouseModal: React.FC<Props> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {gatehouseItems.length > 0 ? (
-                      gatehouseItems.map((item, idx) => (
-                        <tr 
-                          key={item.id} 
-                          className={`border-b border-black align-top ${idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
-                        >
-                          <td className="border-r border-black py-2 px-3 font-semibold text-black whitespace-nowrap">
-                            {item.time_label}
-                          </td>
-                          <td className="border-r border-black py-2 px-3 font-medium text-black">
-                            {item.location || ''}
-                          </td>
-                          <td className="py-2 px-3 text-black">
-                            <span className="font-medium">{item.title}</span>
-                            {item.side_note && (
-                              <span className="ml-2 font-normal text-slate-800">{item.side_note}</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
+                    {gatehouseItems.length > 0 || gatehouseOrders.length > 0 ? (
+                      <>
+                        {gatehouseItems.map((item, idx) => (
+                          <tr 
+                            key={item.id} 
+                            className={`border-b border-black align-top ${idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
+                          >
+                            <td className="border-r border-black py-2 px-3 font-semibold text-black whitespace-nowrap">
+                              {item.time_label}
+                            </td>
+                            <td className="border-r border-black py-2 px-3 font-medium text-black">
+                              {item.location || ''}
+                            </td>
+                            <td className="py-2 px-3 text-black">
+                              <span className="font-medium">{item.title}</span>
+                              {item.side_note && (
+                                <span className="ml-2 font-normal text-slate-800">{item.side_note}</span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {gatehouseOrders.map((ord, oIdx) => {
+                          const rowIdx = gatehouseItems.length + oIdx;
+                          return (
+                            <tr
+                              key={`ord-${ord.id}`}
+                              className={`border-b border-black align-top ${rowIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
+                            >
+                              <td className="border-r border-black py-2 px-3 font-semibold text-black whitespace-nowrap">
+                                in giornata
+                              </td>
+                              <td className="border-r border-black py-2 px-3 font-medium text-black">
+                                {ord.company || ''}
+                              </td>
+                              <td className="py-2 px-3 text-black">
+                                <span className="font-bold">[PACCO {ord.supplier}]</span>{' '}
+                                <span className="font-medium">{ord.itemsSummary}</span>
+                                {ord.department ? (
+                                  <span className="ml-2 font-normal text-slate-800">
+                                    (Reparto: {ord.department})
+                                  </span>
+                                ) : (
+                                  <span className="ml-2 font-normal text-slate-600">
+                                    (Reparto da assegnare)
+                                  </span>
+                                )}
+                                {ord.notes && (
+                                  <span className="ml-2 font-normal text-slate-700">
+                                    · {ord.notes}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </>
                     ) : (
                       <tr className="border-b border-black">
                         <td className="border-r border-black py-2 px-3 font-medium text-slate-400"></td>

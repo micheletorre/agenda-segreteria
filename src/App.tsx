@@ -2190,6 +2190,7 @@ export default function App() {
         isOpen={isGatehouseModalOpen}
         onClose={() => setIsGatehouseModalOpen(false)}
         appointments={appointments}
+        incomingOrders={incomingOrders}
         onToggleGatehouse={handleToggleGatehouse}
         onQuickAddAccess={handleQuickAddGatehouse}
         onDeleteAppointment={handleDeleteAppointment}
