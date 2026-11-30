@@ -152,8 +152,11 @@ export const GatehouseModal: React.FC<Props> = ({
 
   // Numero di righe vuote per riempire il foglio A4 (almeno 24 righe totali per simulare il modulo originale)
   const TOTAL_GRID_ROWS = 24;
-  const totalPrintedRows = gatehouseItems.length + gatehouseOrders.length;
-  const fillerRowCount = Math.max(0, TOTAL_GRID_ROWS - Math.max(totalPrintedRows, 1));
+  const occupiedTopRows = Math.max(gatehouseItems.length, 1);
+  const occupiedOrderRows = gatehouseOrders.length > 0
+    ? 1 + gatehouseOrders.reduce((acc, o) => acc + (o.itemsSummary.length > 65 ? 2 : 1), 0)
+    : 0;
+  const fillerRowCount = Math.max(0, TOTAL_GRID_ROWS - occupiedTopRows - occupiedOrderRows);
 
   if (!isOpen) return null;
 
@@ -601,73 +604,37 @@ export const GatehouseModal: React.FC<Props> = ({
                     </tr>
                   </thead>
                   <tbody>
-                    {gatehouseItems.length > 0 || gatehouseOrders.length > 0 ? (
-                      <>
-                        {gatehouseItems.map((item, idx) => (
-                          <tr 
-                            key={item.id} 
-                            className={`border-b border-black align-top ${idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
-                          >
-                            <td className="border-r border-black py-2 px-3 font-semibold text-black whitespace-nowrap">
-                              {item.time_label}
-                            </td>
-                            <td className="border-r border-black py-2 px-3 font-medium text-black">
-                              {item.location || ''}
-                            </td>
-                            <td className="py-2 px-3 text-black">
-                              <span className="font-medium">{item.title}</span>
-                              {item.side_note && (
-                                <span className="ml-2 font-normal text-slate-800">{item.side_note}</span>
-                              )}
-                            </td>
-                          </tr>
-                        ))}
-                        {gatehouseOrders.map((ord, oIdx) => {
-                          const rowIdx = gatehouseItems.length + oIdx;
-                          return (
-                            <tr
-                              key={`ord-${ord.id}`}
-                              className={`border-b border-black align-top ${rowIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
-                            >
-                              <td className="border-r border-black py-2 px-3 font-semibold text-black whitespace-nowrap">
-                                in giornata
-                              </td>
-                              <td className="border-r border-black py-2 px-3 font-medium text-black">
-                                {ord.company || ''}
-                              </td>
-                              <td className="py-2 px-3 text-black">
-                                <span className="font-bold">[PACCO {ord.supplier}]</span>{' '}
-                                <span className="font-medium">{ord.itemsSummary}</span>
-                                {ord.department ? (
-                                  <span className="ml-2 font-normal text-slate-800">
-                                    (Reparto: {ord.department})
-                                  </span>
-                                ) : (
-                                  <span className="ml-2 font-normal text-slate-600">
-                                    (Reparto da assegnare)
-                                  </span>
-                                )}
-                                {ord.notes && (
-                                  <span className="ml-2 font-normal text-slate-700">
-                                    · {ord.notes}
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </>
+                    {gatehouseItems.length > 0 ? (
+                      gatehouseItems.map((item, idx) => (
+                        <tr 
+                          key={item.id} 
+                          className={`border-b border-black align-top ${idx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
+                        >
+                          <td className="border-r border-black py-1.5 px-3 font-semibold text-black whitespace-nowrap">
+                            {item.time_label}
+                          </td>
+                          <td className="border-r border-black py-1.5 px-3 font-medium text-black">
+                            {item.location || ''}
+                          </td>
+                          <td className="py-1.5 px-3 text-black">
+                            <span className="font-medium">{item.title}</span>
+                            {item.side_note && (
+                              <span className="ml-2 font-normal text-slate-800">{item.side_note}</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
                     ) : (
                       <tr className="border-b border-black">
-                        <td className="border-r border-black py-2 px-3 font-medium text-slate-400"></td>
-                        <td className="border-r border-black py-2 px-3 font-medium text-slate-400"></td>
-                        <td className="py-2.5 px-3 italic text-slate-600 font-medium">
+                        <td className="border-r border-black py-1.5 px-3 font-medium text-slate-400"></td>
+                        <td className="border-r border-black py-1.5 px-3 font-medium text-slate-400"></td>
+                        <td className="py-2 px-3 italic text-slate-600 font-medium">
                           Nessun appuntamento
                         </td>
                       </tr>
                     )}
 
-                    {/* RIGHE VUOTE DI COMPLETAMENTO FINO A FONDO FOGLIO A4 */}
+                    {/* RIGHE VUOTE INTERMEDIE PER ANNOTAZIONI PORTINERIA */}
                     {Array.from({ length: fillerRowCount }).map((_, i) => (
                       <tr key={`filler-${i}`} className="border-b border-black/70 h-7">
                         <td className="border-r border-black py-1 px-3">&nbsp;</td>
@@ -675,6 +642,48 @@ export const GatehouseModal: React.FC<Props> = ({
                         <td className="py-1 px-3">&nbsp;</td>
                       </tr>
                     ))}
+
+                    {/* SEZIONE PACCHI / ORDINI IN ARRIVO IN FONDO AL FOGLIO */}
+                    {gatehouseOrders.length > 0 && (
+                      <>
+                        <tr className="border-t-2 border-b border-black bg-slate-100/80 print:bg-slate-100">
+                          <td colSpan={3} className="py-1 px-3 text-[11px] font-bold uppercase tracking-wider text-black">
+                            CONSEGNE PACCHI / ORDINI IN ARRIVO
+                          </td>
+                        </tr>
+                        {gatehouseOrders.map((ord, oIdx) => (
+                          <tr
+                            key={`ord-${ord.id}`}
+                            className={`border-b border-black align-top ${oIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
+                          >
+                            <td className="border-r border-black py-1.5 px-3 font-semibold text-black whitespace-nowrap">
+                              in giornata
+                            </td>
+                            <td className="border-r border-black py-1.5 px-3 font-medium text-black">
+                              {ord.company || ''}
+                            </td>
+                            <td className="py-1.5 px-3 text-black">
+                              <span className="font-bold">[PACCO {ord.supplier}]</span>{' '}
+                              <span className="font-medium">{ord.itemsSummary}</span>
+                              {ord.department ? (
+                                <span className="ml-2 font-bold text-black">
+                                  (Reparto: {ord.department})
+                                </span>
+                              ) : (
+                                <span className="ml-2 font-bold text-black">
+                                  (Reparto da assegnare)
+                                </span>
+                              )}
+                              {ord.notes && (
+                                <span className="ml-2 font-normal text-slate-700">
+                                  · {ord.notes}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </>
+                    )}
                   </tbody>
                 </table>
               </div>
