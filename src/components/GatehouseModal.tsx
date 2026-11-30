@@ -150,11 +150,20 @@ export const GatehouseModal: React.FC<Props> = ({
     return list;
   }, [portineriaShifts]);
 
-  // Numero di righe vuote per riempire il foglio A4 (almeno 24 righe totali per simulare il modulo originale)
-  const TOTAL_GRID_ROWS = 24;
-  const occupiedTopRows = Math.max(gatehouseItems.length, 1);
+  // Numero di righe vuote per riempire il foglio A4 mantenendo sempre 1 sola pagina stampabile
+  const extraCustodianRows = Math.max(0, custodiansForSignature.length - 3);
+  const TOTAL_GRID_ROWS = 22 - extraCustodianRows;
+  const estimateRowWeight = (text: string) => Math.max(1, Math.ceil((text || '').length / 48));
+  const occupiedTopRows =
+    gatehouseItems.length > 0
+      ? gatehouseItems.reduce((acc, item) => acc + estimateRowWeight(`${item.title} ${item.side_note || ''}`), 0)
+      : 1;
   const occupiedOrderRows = gatehouseOrders.length > 0
-    ? 1 + gatehouseOrders.reduce((acc, o) => acc + (o.itemsSummary.length > 65 ? 2 : 1), 0)
+    ? 1 + gatehouseOrders.reduce(
+        (acc, o) =>
+          acc + estimateRowWeight(`[PACCO ${o.supplier}] ${o.itemsSummary} (Reparto: ${o.department || 'da assegnare'}) ${o.notes || ''}`),
+        0
+      )
     : 0;
   const fillerRowCount = Math.max(0, TOTAL_GRID_ROWS - occupiedTopRows - occupiedOrderRows);
 
@@ -577,19 +586,19 @@ export const GatehouseModal: React.FC<Props> = ({
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-200/70 flex justify-center print:p-0 print:m-0 print:bg-transparent print:overflow-visible print:block">
           <div 
             id="gatehouse-print-area" 
-            className="gatehouse-sheet bg-white text-black p-8 sm:p-10 shadow-lg border border-slate-300 w-full max-w-[210mm] min-h-[297mm] flex flex-col justify-between font-montserrat print:shadow-none print:border-none print:p-0 print:m-0 print:w-full print:min-h-0 print:block"
+            className="gatehouse-sheet bg-white text-black p-8 sm:p-10 shadow-lg border border-slate-300 w-full max-w-[210mm] min-h-[297mm] flex flex-col justify-between font-montserrat print:shadow-none print:border-none print:p-0 print:m-0 print:w-full print:min-h-0"
             style={{ fontFamily: 'Montserrat, sans-serif' }}
           >
             <div>
               {/* TITOLO SUPERIORE */}
-              <div className="border border-black py-2.5 px-4 text-center mb-5 bg-slate-50/50 print:bg-transparent">
+              <div className="border border-black py-2 px-4 text-center mb-3 print:mb-2 bg-slate-50/50 print:bg-transparent">
                 <h1 className="text-lg sm:text-xl font-bold tracking-wide uppercase text-black m-0">
                   AGENDA APPUNTAMENTI E ACCESSI
                 </h1>
               </div>
 
               {/* DATA CENTRATA IN ITALIANO PER ESTESO */}
-              <div className="text-center font-bold text-base sm:text-lg text-black mb-6 lowercase">
+              <div className="text-center font-bold text-base sm:text-lg text-black mb-4 print:mb-3 lowercase">
                 {formatGatehouseDate(selectedDate)}
               </div>
 
@@ -636,10 +645,10 @@ export const GatehouseModal: React.FC<Props> = ({
 
                     {/* RIGHE VUOTE INTERMEDIE PER ANNOTAZIONI PORTINERIA */}
                     {Array.from({ length: fillerRowCount }).map((_, i) => (
-                      <tr key={`filler-${i}`} className="border-b border-black/70 h-7">
-                        <td className="border-r border-black py-1 px-3">&nbsp;</td>
-                        <td className="border-r border-black py-1 px-3">&nbsp;</td>
-                        <td className="py-1 px-3">&nbsp;</td>
+                      <tr key={`filler-${i}`} className="border-b border-black/70 h-6 print:h-[22px]">
+                        <td className="border-r border-black py-0.5 px-3">&nbsp;</td>
+                        <td className="border-r border-black py-0.5 px-3">&nbsp;</td>
+                        <td className="py-0.5 px-3">&nbsp;</td>
                       </tr>
                     ))}
 
@@ -654,15 +663,15 @@ export const GatehouseModal: React.FC<Props> = ({
                         {gatehouseOrders.map((ord, oIdx) => (
                           <tr
                             key={`ord-${ord.id}`}
-                            className={`border-b border-black align-top ${oIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
+                            className={`border-b border-black align-top text-xs ${oIdx % 2 === 1 ? 'bg-slate-50/50' : 'bg-white'}`}
                           >
-                            <td className="border-r border-black py-1.5 px-3 font-semibold text-black whitespace-nowrap">
+                            <td className="border-r border-black py-1 px-3 font-semibold text-black whitespace-nowrap">
                               in giornata
                             </td>
-                            <td className="border-r border-black py-1.5 px-3 font-medium text-black">
+                            <td className="border-r border-black py-1 px-3 font-medium text-black">
                               {ord.company || ''}
                             </td>
-                            <td className="py-1.5 px-3 text-black">
+                            <td className="py-1 px-3 text-black leading-snug">
                               <span className="font-bold">[PACCO {ord.supplier}]</span>{' '}
                               <span className="font-medium">{ord.itemsSummary}</span>
                               {ord.department ? (
@@ -690,7 +699,7 @@ export const GatehouseModal: React.FC<Props> = ({
             </div>
 
             {/* SEZIONE FIRME IN BASSO IDENTICA AL MODULO CARTACEO */}
-            <div className="mt-8 pt-4">
+            <div className="mt-4 pt-2 print:mt-3 print:pt-2">
               <div className="grid grid-cols-2 gap-8 items-end">
                 {/* Sinistra: Firma per Ricevuta */}
                 <div className="space-y-6">
