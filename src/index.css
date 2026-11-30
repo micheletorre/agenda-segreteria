@@ -120,7 +120,7 @@
 
   @page {
     size: A4 portrait;
-    margin: 7mm 8mm;
+    margin: 6mm 7mm;
   }
 
   body.printing-gatehouse #gatehouse-print-area {
@@ -130,8 +130,9 @@
     position: static !important;
     width: 100% !important;
     max-width: 100% !important;
-    height: 281mm !important;
-    max-height: 281mm !important;
+    height: 274mm !important;
+    max-height: 274mm !important;
+    font-size: 94% !important;
     overflow: hidden !important;
     margin: 0 !important;
     padding: 0 !important;

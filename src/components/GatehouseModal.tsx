@@ -150,10 +150,10 @@ export const GatehouseModal: React.FC<Props> = ({
     return list;
   }, [portineriaShifts]);
 
-  // Numero di righe vuote per riempire il foglio A4 mantenendo sempre 1 sola pagina stampabile
+  // Numero di righe vuote per riempire il foglio A4 mantenendo sempre 1 sola pagina stampabile al 100%
   const extraCustodianRows = Math.max(0, custodiansForSignature.length - 3);
-  const TOTAL_GRID_ROWS = 22 - extraCustodianRows;
-  const estimateRowWeight = (text: string) => Math.max(1, Math.ceil((text || '').length / 48));
+  const TOTAL_GRID_ROWS = 20 - extraCustodianRows;
+  const estimateRowWeight = (text: string) => Math.max(1, Math.ceil((text || '').length / 44));
   const occupiedTopRows =
     gatehouseItems.length > 0
       ? gatehouseItems.reduce((acc, item) => acc + estimateRowWeight(`${item.title} ${item.side_note || ''}`), 0)
@@ -645,10 +645,10 @@ export const GatehouseModal: React.FC<Props> = ({
 
                     {/* RIGHE VUOTE INTERMEDIE PER ANNOTAZIONI PORTINERIA */}
                     {Array.from({ length: fillerRowCount }).map((_, i) => (
-                      <tr key={`filler-${i}`} className="border-b border-black/70 h-6 print:h-[22px]">
-                        <td className="border-r border-black py-0.5 px-3">&nbsp;</td>
-                        <td className="border-r border-black py-0.5 px-3">&nbsp;</td>
-                        <td className="py-0.5 px-3">&nbsp;</td>
+                      <tr key={`filler-${i}`} className="border-b border-black/70 h-6 print:h-[19px]">
+                        <td className="border-r border-black py-0.5 print:py-0 px-3">&nbsp;</td>
+                        <td className="border-r border-black py-0.5 print:py-0 px-3">&nbsp;</td>
+                        <td className="py-0.5 print:py-0 px-3">&nbsp;</td>
                       </tr>
                     ))}
 
