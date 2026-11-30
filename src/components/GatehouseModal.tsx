@@ -150,10 +150,10 @@ export const GatehouseModal: React.FC<Props> = ({
     return list;
   }, [portineriaShifts]);
 
-  // Numero di righe vuote per riempire il foglio A4 mantenendo sempre 1 sola pagina stampabile al 100%
+  // Numero di righe vuote per riempire il foglio A4 mantenendo sempre almeno 3 righe di spazio tra appuntamenti e pacchi
   const extraCustodianRows = Math.max(0, custodiansForSignature.length - 3);
-  const TOTAL_GRID_ROWS = 20 - extraCustodianRows;
-  const estimateRowWeight = (text: string) => Math.max(1, Math.ceil((text || '').length / 44));
+  const TOTAL_GRID_ROWS = 21 - extraCustodianRows;
+  const estimateRowWeight = (text: string) => Math.max(1, Math.ceil((text || '').length / 52));
   const occupiedTopRows =
     gatehouseItems.length > 0
       ? gatehouseItems.reduce((acc, item) => acc + estimateRowWeight(`${item.title} ${item.side_note || ''}`), 0)
@@ -165,7 +165,7 @@ export const GatehouseModal: React.FC<Props> = ({
         0
       )
     : 0;
-  const fillerRowCount = Math.max(0, TOTAL_GRID_ROWS - occupiedTopRows - occupiedOrderRows);
+  const fillerRowCount = Math.max(3, TOTAL_GRID_ROWS - occupiedTopRows - occupiedOrderRows);
 
   if (!isOpen) return null;
 
