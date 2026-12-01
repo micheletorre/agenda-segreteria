@@ -7,12 +7,14 @@ const CLOUD_KEY_REGOLE = '__regole_reparti_ordini__';
 
 interface ParsedOrderResult {
   supplier: string;
+  carrier?: string;
   orderNumber?: string;
   trackingNumber?: string;
   itemsSummary: string;
   expectedDate?: string;
   status: 'ORDINATO' | 'IN_TRANSITO' | 'IN_CONSEGNA_OGGI' | 'ARRIVATO_PORTINERIA';
   suggestedDepartment?: string;
+  isSparseTrackingNotification?: boolean;
 }
 
 type GeminiParseOutcome =
@@ -272,10 +274,12 @@ Imposta "isOrderOrPackage": false se l'email è invece:
 Restituisci SOLO un JSON valido con questi campi:
 - isOrderOrPackage: boolean
 - ignoreReason: stringa breve se isOrderOrPackage è false, altrimenti null
-- supplier: nome fornitore (es. "Amazon", "Maury's", "Buffetti", "Leroy Merlin", "BRT", ecc.)
+- supplier: nome fornitore/negozio (es. "Amazon", "Maury's", "Buffetti", "Leroy Merlin", "Doreca"). Se è una mail di un corriere (es. BRT, GLS, Poste Italiane) ma nel testo compare il nome del negozio/mittente reale (es. Maury's, Leroy Merlin, Hotelify), metti il nome del negozio in supplier! Solo se non è citato alcun negozio, metti il nome del corriere.
+- carrier: nome del corriere se presente (es. "BRT", "Poste Italiane", "GLS", "DHL", "SDA", "UPS"), altrimenti null
+- isSparseTrackingNotification: boolean — true se l'email è SOLO un avviso di tracking/spedizione del corriere senza l'elenco dei prodotti acquistati (es. "Avviso affidamento spedizione", "notifica status spedizione", articoli non specificati), altrimenti false
 - orderNumber: numero ordine se presente (stringa o null)
 - trackingNumber: codice tracking se presente (stringa o null)
-- itemsSummary: elenco completo, sintetico e chiaro di TUTTI gli articoli ordinati con il nome intero del prodotto (non usare la riga di anteprima troncata con "..." se il nome completo è nel corpo dell'email).
+- itemsSummary: elenco completo, sintetico e chiaro di TUTTI gli articoli ordinati con il nome intero del prodotto (non usare la riga di anteprima troncata con "..." se il nome completo è nel corpo dell'email). Se gli articoli non sono proprio indicati nell'email, scrivi "Non specificato".
 - expectedDate: data prevista consegna in formato YYYY-MM-DD (oggi è ${todayIso}; se dice "oggi" usa ${todayIso}; se non indicata usa null)
 - status: uno tra "ORDINATO", "IN_TRANSITO", "IN_CONSEGNA_OGGI", "ARRIVATO_PORTINERIA"
 - suggestedDepartment: proponi solo se molto chiaro uno tra "Amministrazione", "Direzione / AU", "Manutenzione / Veggis", "Pulizie", "Portineria", altrimenti null
@@ -318,12 +322,14 @@ ${body.slice(0, 9000)}`;
         kind: 'order',
         result: {
           supplier: parsed.supplier || 'Altro',
+          carrier: parsed.carrier || undefined,
           orderNumber: parsed.orderNumber || undefined,
           trackingNumber: parsed.trackingNumber || undefined,
           itemsSummary: parsed.itemsSummary || subject,
           expectedDate: parsed.expectedDate || undefined,
           status: parsed.status || 'ORDINATO',
           suggestedDepartment: parsed.suggestedDepartment || undefined,
+          isSparseTrackingNotification: Boolean(parsed.isSparseTrackingNotification),
         },
       };
     } catch {
@@ -425,30 +431,90 @@ export default async function handler(req: any, res: any) {
   const nowIso = new Date().toISOString();
 
   // 3. Deduplica per numero ordine o tracking
-  const existingIdx = existingOrders.findIndex(
+  let existingIdx = existingOrders.findIndex(
     (o) =>
       (parsed.orderNumber && o.orderNumber === parsed.orderNumber) ||
       (parsed.trackingNumber && o.trackingNumber === parsed.trackingNumber)
   );
 
+  const isSparseSummary = (s?: string) => {
+    const low = (s || '').trim().toLowerCase();
+    return (
+      !low ||
+      low === 'non specificato' ||
+      low.startsWith('brt - avviso affidamento') ||
+      low.includes('notifica status spedizione')
+    );
+  };
+
+  const incomingIsSparse = Boolean(parsed.isSparseTrackingNotification) || isSparseSummary(parsed.itemsSummary);
+
+  // 3b. Smart-merge: se arriva una notifica scarna di tracking/corriere, prova ad agganciarla a un ordine attivo univoco
+  if (existingIdx < 0 && incomingIsSparse) {
+    const supLow = (parsed.supplier || '').toLowerCase();
+    const isGenericCarrier = ['brt', 'gls', 'dhl', 'sda', 'ups', 'poste italiane', 'altro'].includes(supLow);
+
+    const activeNonSparse = existingOrders
+      .map((o, idx) => ({ o, idx }))
+      .filter(({ o }) => o.status !== 'CONSEGNATO' && !isSparseSummary(o.itemsSummary));
+
+    if (!isGenericCarrier && supLow) {
+      // Es. "Leroy Merlin" senza numero ordine ma stessa expectedDate, oppure unico ordine attivo senza tracking di quel fornitore
+      const sameSupplier = activeNonSparse.filter(
+        ({ o }) => (o.supplier || '').toLowerCase() === supLow
+      );
+      const exactDateMatch = parsed.expectedDate
+        ? sameSupplier.filter(({ o }) => o.expectedDate === parsed.expectedDate)
+        : [];
+      if (exactDateMatch.length === 1) {
+        existingIdx = exactDateMatch[0].idx;
+      } else if (sameSupplier.length === 1 && !sameSupplier[0].o.trackingNumber) {
+        existingIdx = sameSupplier[0].idx;
+      }
+    } else if (isGenericCarrier && parsed.trackingNumber) {
+      // Se un solo ordine attivo non-Amazon e senza tracking è stato confermato negli ultimi 5 giorni
+      const fiveDaysAgo = Date.now() - 5 * 24 * 60 * 60 * 1000;
+      const nonAmazonNoTrack = activeNonSparse.filter(({ o }) => {
+        const s = (o.supplier || '').toLowerCase();
+        const createdMs = new Date(o.createdAt || 0).getTime();
+        return s !== 'amazon' && !o.trackingNumber && createdMs >= fiveDaysAgo;
+      });
+      if (nonAmazonNoTrack.length === 1) {
+        existingIdx = nonAmazonNoTrack[0].idx;
+      }
+    }
+  }
+
   let updatedOrders: any[];
   if (existingIdx >= 0) {
     const prev = existingOrders[existingIdx];
     const preserveFinalState = prev.status === 'ARRIVATO_PORTINERIA' || prev.status === 'CONSEGNATO';
+    const prevIsSparse = isSparseSummary(prev.itemsSummary);
+    const keepPrevSummary = !prevIsSparse && (incomingIsSparse || (prev.itemsSummary?.length || 0) >= (parsed.itemsSummary?.length || 0));
+    const carrierNote =
+      parsed.carrier && parsed.trackingNumber && !(prev.notes || '').includes(parsed.trackingNumber)
+        ? `Corriere ${parsed.carrier} (${parsed.trackingNumber})`
+        : undefined;
+    const mergedNotes = [prev.notes, carrierNote].filter(Boolean).join(' · ') || undefined;
+
     const merged = {
       ...prev,
-      supplier: parsed.supplier || prev.supplier,
+      supplier: prev.supplier && prev.supplier !== 'Altro' ? prev.supplier : parsed.supplier || prev.supplier,
+      orderNumber: prev.orderNumber || parsed.orderNumber,
       trackingNumber: parsed.trackingNumber || prev.trackingNumber,
-      itemsSummary: parsed.itemsSummary.length > (prev.itemsSummary?.length || 0) ? parsed.itemsSummary : prev.itemsSummary,
+      itemsSummary: keepPrevSummary ? prev.itemsSummary : parsed.itemsSummary,
       expectedDate: parsed.expectedDate || prev.expectedDate,
       status: preserveFinalState ? prev.status : parsed.status,
       department: prev.department || finalDepartment,
+      notes: mergedNotes,
       sourceEmailFrom: from || prev.sourceEmailFrom,
       sourceEmailSubject: subject || prev.sourceEmailSubject,
       updatedAt: nowIso,
     };
     updatedOrders = existingOrders.map((o, i) => (i === existingIdx ? merged : o));
   } else {
+    const carrierNote =
+      parsed.carrier && parsed.trackingNumber ? `Corriere: ${parsed.carrier}` : undefined;
     const newOrder = {
       id: `ord-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       orderNumber: parsed.orderNumber,
@@ -459,6 +525,7 @@ export default async function handler(req: any, res: any) {
       expectedDate: parsed.expectedDate,
       status: parsed.status,
       department: finalDepartment,
+      notes: carrierNote,
       sourceEmailFrom: from,
       sourceEmailSubject: subject,
       createdAt: nowIso,

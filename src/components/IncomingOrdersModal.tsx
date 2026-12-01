@@ -16,6 +16,7 @@ import {
   Calendar,
   Tag,
   Pencil,
+  Link2,
 } from 'lucide-react';
 import {
   type IncomingOrder,
@@ -109,6 +110,38 @@ export const IncomingOrdersModal: React.FC<Props> = ({
   const [editNotes, setEditNotes] = useState('');
   const [editTrackingNumber, setEditTrackingNumber] = useState('');
   const [editExpectedDate, setEditExpectedDate] = useState('');
+  const [mergingOrderId, setMergingOrderId] = useState<string | null>(null);
+
+  const handleMergeOrderInto = (sourceOrder: IncomingOrder, targetOrderId: string) => {
+    const target = orders.find((o) => o.id === targetOrderId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const extraTrackNote =
+      sourceOrder.trackingNumber && target.trackingNumber && sourceOrder.trackingNumber !== target.trackingNumber
+        ? `Tracking aggiuntivo: ${sourceOrder.trackingNumber}`
+        : sourceOrder.supplier && sourceOrder.supplier !== target.supplier && sourceOrder.trackingNumber
+        ? `Corriere ${sourceOrder.supplier} (${sourceOrder.trackingNumber})`
+        : undefined;
+    const combinedNotes = [target.notes, sourceOrder.notes, extraTrackNote].filter(Boolean).join(' · ') || undefined;
+    const preserveTargetStatus = target.status === 'ARRIVATO_PORTINERIA' || target.status === 'CONSEGNATO';
+    const nextOrders = orders
+      .filter((o) => o.id !== sourceOrder.id)
+      .map((o) =>
+        o.id === targetOrderId
+          ? {
+              ...o,
+              trackingNumber: o.trackingNumber || sourceOrder.trackingNumber,
+              orderNumber: o.orderNumber || sourceOrder.orderNumber,
+              expectedDate: o.expectedDate || sourceOrder.expectedDate,
+              status: preserveTargetStatus ? o.status : sourceOrder.status !== 'ORDINATO' ? sourceOrder.status : o.status,
+              notes: combinedNotes,
+              updatedAt: now,
+            }
+          : o
+      );
+    setMergingOrderId(null);
+    onSaveOrders(nextOrders);
+  };
 
   const handleStartEditOrder = (order: IncomingOrder) => {
     setEditingOrderId(order.id);
@@ -669,6 +702,11 @@ export const IncomingOrdersModal: React.FC<Props> = ({
                           #{order.orderNumber}
                         </span>
                       )}
+                      {order.trackingNumber && (
+                        <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10.5px] font-mono whitespace-nowrap">
+                          Track: {order.trackingNumber}
+                        </span>
+                      )}
                       {order.isUnannounced && (
                         <span className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 text-[10.5px] font-bold inline-flex items-center gap-1 whitespace-nowrap">
                           <AlertTriangle size={11} /> Pacco non annunciato
@@ -678,6 +716,20 @@ export const IncomingOrdersModal: React.FC<Props> = ({
 
                     <div className="flex items-center gap-2">
                       {renderStatusBadge(order)}
+                      {order.status !== 'CONSEGNATO' && orders.some((o) => o.id !== order.id && o.status !== 'CONSEGNATO') && (
+                        <button
+                          type="button"
+                          onClick={() => setMergingOrderId(mergingOrderId === order.id ? null : order.id)}
+                          className={`p-1 rounded-lg cursor-pointer ${
+                            mergingOrderId === order.id
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'text-slate-400 hover:text-amber-600'
+                          }`}
+                          title="Unisci questa notifica dentro un altro ordine esistente"
+                        >
+                          <Link2 size={14} />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handleStartEditOrder(order)}
@@ -696,6 +748,44 @@ export const IncomingOrdersModal: React.FC<Props> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Pannello rapido: Unisci in un ordine esistente */}
+                  {mergingOrderId === order.id && (
+                    <div className="my-2 p-2.5 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-amber-900">
+                        <span>Unisci tracking/data di questa scheda dentro un ordine esistente:</span>
+                        <button
+                          type="button"
+                          onClick={() => setMergingOrderId(null)}
+                          className="text-amber-700 hover:text-amber-950 cursor-pointer whitespace-nowrap"
+                        >
+                          Chiudi
+                        </button>
+                      </div>
+                      <div className="max-h-36 overflow-y-auto space-y-1">
+                        {orders
+                          .filter((o) => o.id !== order.id && o.status !== 'CONSEGNATO')
+                          .map((target) => (
+                            <button
+                              key={target.id}
+                              type="button"
+                              onClick={() => handleMergeOrderInto(order, target.id)}
+                              className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white hover:bg-amber-100/70 border border-amber-200 text-xs flex items-center gap-2 cursor-pointer"
+                            >
+                              <span className="px-1.5 py-0.5 rounded bg-slate-900 text-amber-300 text-[10px] font-bold shrink-0 whitespace-nowrap">
+                                {target.supplier}
+                              </span>
+                              <span className="truncate font-semibold text-slate-900">{target.itemsSummary}</span>
+                              {target.expectedDate && (
+                                <span className="text-[10.5px] text-slate-500 shrink-0 whitespace-nowrap ml-auto">
+                                  {target.expectedDate.split('-').reverse().join('/')}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Riga 2: Contenuto completo del pacco (MAI troncato) */}
                   {editingOrderId === order.id ? (
