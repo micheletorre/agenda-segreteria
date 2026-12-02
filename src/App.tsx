@@ -29,7 +29,10 @@ import {
   ExternalLink,
   CheckCircle2,
   XCircle,
-  Package
+  Package,
+  ChevronUp,
+  ChevronDown,
+  X
 } from 'lucide-react';
 import type { Appointment, DailyNote, Contact } from './types';
 import { INITIAL_APPOINTMENTS, INITIAL_DAILY_NOTES, INITIAL_CONTACTS } from './initialData';
@@ -168,13 +171,92 @@ export default function App() {
     return toISODate(d);
   });
 
-    const [searchQuery, setSearchQuery] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [activeSearchIdx, setActiveSearchIdx] = useState<number>(0);
 
   // Filtri vista
   const [onlyDaysWithContent, setOnlyDaysWithContent] = useState<boolean>(true); // Nasconde giorni vuoti
   const [showConcluded, setShowConcluded] = useState<boolean>(false); // Mostra archivio conclusi
   const [showGatehouseOnly, setShowGatehouseOnly] = useState<boolean>(false); // Mostra voci solo portineria
   const [showMobilePastDays, setShowMobilePastDays] = useState<boolean>(false); // Mostra giorni precedenti su mobile
+
+  // Ricerca stile Word su tutta l'agenda: lista cronologica di tutte le occorrenze
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return appointments
+      .filter((a) => {
+        if (!showConcluded && a.is_concluded) return false;
+        if (!showGatehouseOnly && a.gatehouse_only) return false;
+        return (
+          a.title.toLowerCase().includes(q) ||
+          (a.referent && a.referent.toLowerCase().includes(q)) ||
+          (a.side_note && a.side_note.toLowerCase().includes(q)) ||
+          (a.location && a.location.toLowerCase().includes(q))
+        );
+      })
+      .sort((a, b) => {
+        const cmp = a.date.localeCompare(b.date);
+        if (cmp !== 0) return cmp;
+        return (a.order_index ?? 0) - (b.order_index ?? 0);
+      });
+  }, [appointments, searchQuery, showConcluded, showGatehouseOnly]);
+
+  const activeSearchMatchId =
+    searchMatches.length > 0 ? searchMatches[Math.min(activeSearchIdx, searchMatches.length - 1)]?.id ?? null : null;
+
+  const jumpToSearchMatch = (idx: number, matchesOverride?: Appointment[]) => {
+    const list = matchesOverride || searchMatches;
+    if (list.length === 0) return;
+    const normalizedIdx = ((idx % list.length) + list.length) % list.length;
+    const target = list[normalizedIdx];
+    setActiveSearchIdx(normalizedIdx);
+    if (target.date < startDateStr || target.date > endDateStr) {
+      const currentSpanDays = Math.max(13, getDaysBetween(startDateStr, endDateStr).length - 1);
+      const nextEnd = parseISODate(target.date);
+      nextEnd.setDate(nextEnd.getDate() + currentSpanDays);
+      setStartDateStr(target.date);
+      setEndDateStr(toISODate(nextEnd));
+    }
+    setTimeout(() => {
+      document.getElementById(`app-${target.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 90);
+  };
+
+  useEffect(() => {
+    if (!searchQuery.trim() || searchMatches.length === 0) {
+      setActiveSearchIdx(0);
+      return;
+    }
+    const firstVisibleOrUpcoming = searchMatches.findIndex((a) => a.date >= startDateStr);
+    const startIdx = firstVisibleOrUpcoming >= 0 ? firstVisibleOrUpcoming : 0;
+    jumpToSearchMatch(startIdx, searchMatches);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery]);
+
+  const highlightSearchText = (text: string, isCurrentMatch: boolean) => {
+    const q = searchQuery.trim();
+    if (!q || !text) return text;
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+    if (parts.length <= 1) return text;
+    return parts.map((part, i) =>
+      part.toLowerCase() === q.toLowerCase() ? (
+        <mark
+          key={i}
+          className={
+            isCurrentMatch
+              ? 'bg-amber-400 text-slate-950 font-bold rounded-xs px-0.5'
+              : 'bg-yellow-200 text-slate-950 rounded-xs px-0.5'
+          }
+        >
+          {part}
+        </mark>
+      ) : (
+        part
+      )
+    );
+  };
 
   // Custodi in servizio in portineria per la data consultata (sincronizzati in tempo reale dal database Cloud di Turni Portineria)
   const activeGateShifts = usePortineriaShifts(startDateStr);
@@ -1437,16 +1519,57 @@ export default function App() {
                 )}
               </div>
 
-              {/* Ricerca Rapida Impegni o Ditte */}
-              <div className="relative flex-1 max-w-xs min-w-[200px]">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              {/* Ricerca Rapida stile Word (Trova + Frecce Su/Giù) */}
+              <div className="relative flex-1 max-w-md min-w-[260px] flex items-center rounded-xl border border-slate-700 bg-slate-950 focus-within:ring-2 focus-within:ring-amber-500 transition">
+                <Search size={14} className="ml-3 text-slate-400 shrink-0" />
                 <input
                   type="text"
-                  placeholder="Cerca per impegno, ditta o contatto..."
+                  placeholder="Cerca nome, ditta o impegno (Invio = succ.)..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl border border-slate-700 bg-slate-950 text-slate-200 placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-amber-500 transition"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      jumpToSearchMatch(e.shiftKey ? activeSearchIdx - 1 : activeSearchIdx + 1);
+                    } else if (e.key === 'Escape') {
+                      setSearchQuery('');
+                    }
+                  }}
+                  className="w-full pl-2 pr-2 py-1.5 text-xs bg-transparent text-slate-200 placeholder-slate-500 focus:outline-hidden"
                 />
+                {searchQuery.trim().length > 0 && (
+                  <div className="flex items-center gap-0.5 pr-1.5 shrink-0">
+                    <span className="text-[11px] font-mono font-semibold text-amber-300 px-1.5 whitespace-nowrap">
+                      {searchMatches.length > 0 ? `${Math.min(activeSearchIdx + 1, searchMatches.length)}/${searchMatches.length}` : '0'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => jumpToSearchMatch(activeSearchIdx - 1)}
+                      disabled={searchMatches.length === 0}
+                      className="p-1 rounded-md text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
+                      title="Risultato precedente (Shift+Invio)"
+                    >
+                      <ChevronUp size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => jumpToSearchMatch(activeSearchIdx + 1)}
+                      disabled={searchMatches.length === 0}
+                      className="p-1 rounded-md text-slate-300 hover:bg-slate-800 hover:text-white disabled:opacity-30 cursor-pointer"
+                      title="Risultato successivo (Invio)"
+                    >
+                      <ChevronDown size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="p-1 rounded-md text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
+                      title="Cancella ricerca (Esc)"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* Pulsanti per aggiunta appuntamenti (SEMPRE ATTIVI SU DESKTOP) */}
@@ -1606,21 +1729,14 @@ export default function App() {
                 ? 'bg-white border-slate-200/90 print-zebra-even' 
                 : 'bg-slate-50/90 border-slate-200 print-zebra-odd';
 
-              // Filtra appuntamenti del giorno (e ordina per order_index)
+              // Filtra appuntamenti del giorno (e ordina per order_index) — in modalità Trova stile Word lascia visibili tutti gli impegni evidenziando i risultati
               const dayApps = appointments
                 .filter((a) => {
                   const matchesDate = a.date === isoDay;
                   if (!matchesDate) return false;
                   if (!showConcluded && a.is_concluded) return false;
                   if (!showGatehouseOnly && a.gatehouse_only) return false;
-                  if (isMobileMode || !searchQuery.trim()) return true;
-                  const q = searchQuery.toLowerCase();
-                  return (
-                    a.title.toLowerCase().includes(q) ||
-                    (a.referent && a.referent.toLowerCase().includes(q)) ||
-                    (a.side_note && a.side_note.toLowerCase().includes(q)) ||
-                    (a.location && a.location.toLowerCase().includes(q))
-                  );
+                  return true;
                 })
                 .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
 
@@ -1896,6 +2012,8 @@ export default function App() {
                           /* ==================================================== */
                           <div
                             key={app.id}
+                            id={`app-${app.id}`}
+                            style={{ scrollMarginTop: `${headerHeight + 24}px` }}
                             draggable={true}
                             onDragStart={(e) => {
                               setDraggedAppId(app.id);
@@ -1914,7 +2032,9 @@ export default function App() {
                             }}
                             className={`appointment-row group/app flex flex-wrap sm:flex-nowrap items-baseline justify-between gap-x-4 py-1 hover:bg-white/95 rounded-lg transition px-2 ${
                               app.is_concluded ? 'opacity-50 line-through bg-slate-100/60' : ''
-                            } ${draggedAppId === app.id ? 'opacity-30 border border-dashed border-blue-400' : ''}`}
+                            } ${draggedAppId === app.id ? 'opacity-30 border border-dashed border-blue-400' : ''} ${
+                              activeSearchMatchId === app.id ? 'ring-2 ring-amber-500 bg-amber-50/90 shadow-sm' : ''
+                            }`}
                           >
                             {/* Drag Handle + Orario + Sigla + Descrizione */}
                             <div className="flex flex-wrap sm:flex-nowrap items-baseline gap-x-2 sm:gap-x-4 min-w-0 flex-1">
@@ -1937,7 +2057,7 @@ export default function App() {
                               <span className="text-base sm:text-lg font-semibold text-slate-800 min-w-[50px] sm:min-w-[65px] shrink-0">
                                 {app.referent ? (
                                   <span className="px-1.5 py-0.5 rounded-md text-xs font-bold bg-slate-200/70 text-slate-800 border border-slate-300">
-                                    {app.referent}
+                                    {highlightSearchText(app.referent, activeSearchMatchId === app.id)}
                                   </span>
                                 ) : ''}
                               </span>
@@ -1948,16 +2068,16 @@ export default function App() {
                                   {app.category === 'internal_red' ? (
                                     <span className="text-base sm:text-lg font-bold text-red-600 print-red inline-flex items-baseline gap-1.5">
                                       <InSedeIcon size={16} className="text-red-500 self-center shrink-0" />
-                                      <span>{app.title}</span>
+                                      <span>{highlightSearchText(app.title, activeSearchMatchId === app.id)}</span>
                                     </span>
                                   ) : app.category === 'external_yellow' ? (
                                     <span className="text-base sm:text-lg font-bold bg-amber-200 text-amber-950 px-2 py-0.5 rounded-xs print-yellow inline-flex items-center gap-1.5">
                                       <UscitaIcon size={15} className="text-amber-950 self-center shrink-0" />
-                                      <span>{app.title}</span>
+                                      <span>{highlightSearchText(app.title, activeSearchMatchId === app.id)}</span>
                                     </span>
                                   ) : (
                                     <span className="text-base sm:text-lg font-medium text-slate-900">
-                                      {app.title}
+                                      {highlightSearchText(app.title, activeSearchMatchId === app.id)}
                                     </span>
                                   )}
                                 </div>
@@ -2018,7 +2138,7 @@ export default function App() {
                               {app.location && (
                                 <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-slate-200 text-slate-800 border border-slate-300 inline-flex items-center gap-1 shrink-0 print:border-black">
                                   <MapPin size={11} className="print:hidden text-slate-500" />
-                                  {app.location}
+                                  {highlightSearchText(app.location, activeSearchMatchId === app.id)}
                                 </span>
                               )}
 
@@ -2026,7 +2146,7 @@ export default function App() {
                               {app.side_note && (
                                 <span className="text-base sm:text-lg font-medium text-slate-700 print:text-black flex items-center gap-1">
                                   <FileText size={13} className="text-slate-400 shrink-0 print:hidden" />
-                                  {app.side_note}
+                                  {highlightSearchText(app.side_note, activeSearchMatchId === app.id)}
                                 </span>
                               )}
 
