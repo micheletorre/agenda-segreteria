@@ -174,6 +174,13 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeSearchIdx, setActiveSearchIdx] = useState<number>(0);
 
+  // Stato sospensione remota istantanea (sincronizzata via Supabase Realtime su __agenda_sospesa__)
+  const [isAppSuspended, setIsAppSuspended] = useState<boolean>(true);
+  const [adminBypass, setAdminBypass] = useState<boolean>(false);
+  const [showAdminUnlockInput, setShowAdminUnlockInput] = useState<boolean>(false);
+  const [adminUnlockPin, setAdminUnlockPin] = useState<string>('');
+  const [adminUnlockError, setAdminUnlockError] = useState<boolean>(false);
+
   // Filtri vista
   const [onlyDaysWithContent, setOnlyDaysWithContent] = useState<boolean>(true); // Nasconde giorni vuoti
   const [showConcluded, setShowConcluded] = useState<boolean>(false); // Mostra archivio conclusi
@@ -536,6 +543,9 @@ export default function App() {
             });
           } else if (newRow && newRow.data_str === CLOUD_KEY_ORDINI_IN_ARRIVO && Array.isArray(newRow.segnalazioni)) {
             setIncomingOrders(newRow.segnalazioni as unknown as IncomingOrder[]);
+          } else if (newRow && newRow.data_str === '__agenda_sospesa__' && Array.isArray(newRow.segnalazioni)) {
+            const row = newRow.segnalazioni[0] as { suspended?: boolean } | undefined;
+            setIsAppSuspended(Boolean(row?.suspended));
           }
         }
       )
@@ -546,6 +556,40 @@ export default function App() {
       portineriaSupabase.removeChannel(channel);
     };
   }, [displayDays, appointments]);
+
+  // Verifica iniziale stato sospensione remota
+  useEffect(() => {
+    let active = true;
+    portineriaSupabase
+      .from('registro_segnalazioni')
+      .select('segnalazioni')
+      .eq('data_str', '__agenda_sospesa__')
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!active) return;
+        const row = Array.isArray(data?.segnalazioni) ? (data.segnalazioni[0] as { suspended?: boolean } | undefined) : undefined;
+        setIsAppSuspended(Boolean(row?.suspended));
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleSetRemoteSuspension = async (suspended: boolean) => {
+    setIsAppSuspended(suspended);
+    if (suspended) {
+      setAdminBypass(false);
+    }
+    await portineriaSupabase.from('registro_segnalazioni').upsert(
+      {
+        data_str: '__agenda_sospesa__',
+        segnalazioni: [{ suspended, updatedAt: new Date().toISOString() }],
+        note_generali: 'Stato sospensione temporanea Agenda Segreteria',
+        ultimo_aggiornamento: new Date().toISOString(),
+      },
+      { onConflict: 'data_str' }
+    );
+  };
 
   // Caricamento iniziale ordini in arrivo (con seed demo se ancora vuoto)
   useEffect(() => {
@@ -990,6 +1034,83 @@ export default function App() {
     return `${formatHeaderDate(s)} — ${formatHeaderDate(e)}`;
   }, [startDateStr, endDateStr]);
 
+  if (isAppSuspended && !adminBypass) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-3xl p-7 shadow-2xl text-center space-y-5">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+            <Lock size={26} />
+          </div>
+          <div className="space-y-2">
+            <div className="inline-block px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-bold uppercase tracking-wider">
+              Servizio temporaneamente sospeso
+            </div>
+            <h1 className="text-xl font-extrabold tracking-tight text-white">
+              Agenda Segreteria
+            </h1>
+            <p className="text-sm text-slate-400 leading-relaxed">
+              L&apos;accesso all&apos;agenda e alla gestione arrivi è stato temporaneamente sospeso dall&apos;amministratore. Tutti i dati salvati restano al sicuro.
+            </p>
+          </div>
+
+          <div className="pt-3 border-t border-slate-800/80">
+            {!showAdminUnlockInput ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAdminUnlockInput(true);
+                  setAdminUnlockError(false);
+                }}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-300 transition cursor-pointer"
+              >
+                Accesso Amministratore
+              </button>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (adminUnlockPin.trim() === SECRET_PIN) {
+                    setAdminBypass(true);
+                    setShowAdminUnlockInput(false);
+                    setAdminUnlockPin('');
+                    setAdminUnlockError(false);
+                  } else {
+                    setAdminUnlockError(true);
+                  }
+                }}
+                className="space-y-2.5"
+              >
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    value={adminUnlockPin}
+                    onChange={(e) => {
+                      setAdminUnlockPin(e.target.value);
+                      setAdminUnlockError(false);
+                    }}
+                    placeholder="Inserisci PIN amministratore..."
+                    className="flex-1 px-3 py-2 text-xs rounded-xl bg-slate-950 border border-slate-700 text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-amber-500"
+                    autoFocus
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    Sblocca
+                  </button>
+                </div>
+                {adminUnlockError && (
+                  <p className="text-xs text-rose-400 font-semibold">PIN non corretto</p>
+                )}
+              </form>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (isManualViewOpen) {
     return <ProjectManualView onBackToAgenda={() => setIsManualViewOpen(false)} />;
   }
@@ -1000,6 +1121,18 @@ export default function App() {
         ? 'bg-slate-900 text-slate-100' 
         : 'bg-slate-100/90 text-slate-900'
     }`}>
+      {adminBypass && isAppSuspended && (
+        <div className="no-print bg-amber-500 text-slate-950 px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+          <span>MODALITÀ ANTEPRIMA ADMIN — L&apos;app è attualmente SOSPESA per tutti gli altri utenti.</span>
+          <button
+            type="button"
+            onClick={() => handleSetRemoteSuspension(false)}
+            className="px-3 py-1 rounded-lg bg-slate-950 text-amber-300 hover:bg-slate-900 text-xs font-bold cursor-pointer whitespace-nowrap"
+          >
+            Riattiva App per tutti
+          </button>
+        </div>
+      )}
       
       {/* ======================================================== */}
       {/* 1. TOP HEADER SCURO MODERNO                               */}
