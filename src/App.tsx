@@ -1049,7 +1049,7 @@ export default function App() {
               Agenda Segreteria
             </h1>
             <p className="text-sm text-slate-400 leading-relaxed">
-              L&apos;accesso all&apos;agenda e alla gestione arrivi è stato temporaneamente sospeso dall&apos;amministratore. Tutti i dati salvati restano al sicuro.
+              L&apos;accesso all&apos;agenda e alla gestione arrivi è stato temporaneamente sospeso.
             </p>
           </div>
 
