@@ -77,7 +77,7 @@ export const APP_NAME = 'AGENDA SEGRETERIA';
 export const APP_SUBTITLE = 'Direzione';
 export const CREDIT_LABEL = 'Sviluppo e supporto: Michele Torre';
 
-export const SECRET_PIN = '1967';
+export const SECRET_PIN = '2912';
 
 function isMobileInitial(): boolean {
   if (typeof window === 'undefined') return false;
